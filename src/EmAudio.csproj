@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- .NET Framework 4.8 ships with Windows 11, so the exe runs without installing anything. -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ApplicationIcon>EmAudio.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyTitle>EmAudio</AssemblyTitle>
+    <Version>0.9.1</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- The UI is written in code, not XAML, so it also builds where the Windows Desktop SDK is missing. -->
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Net.Http" />
+    <EmbeddedResource Include="about-dark.png" LogicalName="about-dark.png" />
+    <EmbeddedResource Include="about-light.png" LogicalName="about-light.png" />
+    <EmbeddedResource Include="tray-dark.png" LogicalName="tray-dark.png" />
+    <EmbeddedResource Include="tray-light.png" LogicalName="tray-light.png" />
+  </ItemGroup>
+</Project>

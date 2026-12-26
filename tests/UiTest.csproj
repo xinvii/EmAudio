@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- .NET Framework 4.8 ships with Windows 11, so the exe runs without installing anything. -->
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.9.1</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- The UI is written in code, not XAML, so it also builds where the Windows Desktop SDK is missing. -->
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Net.Http" />
+  </ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../src/tray-*.png;../src/about-*.png" LogicalName="%(Filename)%(Extension)" /><Compile Include="../src/*.cs" Exclude="../src/Program.cs" /><Compile Include="../src/Program.cs" /></ItemGroup><PropertyGroup><StartupObject>UiTest</StartupObject></PropertyGroup></Project>
