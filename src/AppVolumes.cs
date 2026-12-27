@@ -23,6 +23,8 @@ interface IAppVolumes
     List<AppVolume> List();
     void SetLevel(string id, float level);
     void SetMuted(string id, bool muted);
+    /// <summary>How loud a program is at this moment, from 0 to 1, before its volume is applied. Quick enough to ask many times a second.</summary>
+    float ReadPeak(string id);
 }
 
 /// <summary>Reads and changes the volume of each program, on every playback device.</summary>
@@ -32,13 +34,21 @@ sealed class AppVolumes : IAppVolumes
     const int Expired = 2;
 
     readonly Func<IEnumerable<IAudioSessionManager2>> openManagers;
-    readonly AppNames names = new AppNames();
+    readonly AppNames names;
+    /// <summary>The meters of each program's streams as last listed, because finding the streams takes too long to do for every reading.</summary>
+    volatile Dictionary<string, List<IAudioMeterInformation>> meters = new Dictionary<string, List<IAudioMeterInformation>>();
 
-    public AppVolumes(Func<IEnumerable<IAudioSessionManager2>> openManagers) => this.openManagers = openManagers;
+    public AppVolumes(AppNames names, Func<IEnumerable<IAudioSessionManager2>> openManagers)
+    {
+        this.names = names;
+        this.openManagers = openManagers;
+    }
 
-    public List<AppVolume> List() =>
-        Sessions()
-            .GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
+    public List<AppVolume> List()
+    {
+        var programs = Sessions().GroupBy(s => s.Id, StringComparer.OrdinalIgnoreCase).ToList();
+        meters = programs.ToDictionary(group => group.Key, group => group.Select(s => s.Volume).OfType<IAudioMeterInformation>().ToList());
+        return programs
             .Select(group =>
             {
                 var volumes = group.Select(s => Read(s.Volume)).ToList();
@@ -56,6 +66,14 @@ sealed class AppVolumes : IAppVolumes
             .OrderBy(app => app.Id != SystemId) // Windows' own sounds first, as in its mixer
             .ThenBy(app => app.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
+    }
+
+    public float ReadPeak(string id)
+    {
+        if (!meters.TryGetValue(id, out var streams)) return 0;
+        // A stream that has ended since the list was read answers with an error.
+        return streams.Select(meter => meter.GetPeakValue(out float peak) < 0 ? 0 : peak).DefaultIfEmpty().Max();
+    }
 
     public void SetLevel(string id, float level) =>
         Each(id, volume => Marshal.ThrowExceptionForHR(volume.SetMasterVolume(level, IntPtr.Zero)));
@@ -93,7 +111,7 @@ sealed class AppVolumes : IAppVolumes
 
                 if (control.IsSystemSoundsSession() == 0)
                 {
-                    yield return (SystemId, "系统声音", null, null, 0, volume);
+                    yield return (SystemId, UiLanguage.Text("系统声音", "System sounds"), null, null, 0, volume);
                     continue;
                 }
                 // GetProcessId reports streams shared by several processes with a success code other than 0.

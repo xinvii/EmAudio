@@ -1,10 +1,10 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -14,22 +14,31 @@ static class Program
     [STAThread]
     static void Main()
     {
+        Settings.TakeOverOldName();
+        var settings = new Settings(Settings.DefaultPath);
+        UiLanguage.Chosen = settings.Language;
         using (new Mutex(true, "EmAudio.SingleInstance", out bool first))
         {
             if (!first)
             {
-                MessageBox.Show("EmAudio 已经在运行，请在任务栏右侧找它的图标。", "EmAudio");
+                MessageBox.Show(UiLanguage.Text("EmAudio 已经在运行，请在任务栏右侧找它的图标。", "EmAudio is already running. Look for its icon at the right end of the taskbar."), "EmAudio");
                 return;
             }
-            Settings.TakeOverOldName();
             Settings.RefreshLoginEntry();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            // Windows fades menus in, and while that lasts the texts behind them show through.
+            app.Resources[SystemParameters.MenuPopupAnimationKey] = PopupAnimation.None;
             app.DispatcherUnhandledException += (s, e) =>
             {
                 e.Handled = true; // one failed click shouldn't take the tray icon away
-                MessageBox.Show("出错了：" + e.Exception.Message, "EmAudio");
+                MessageBox.Show(UiLanguage.Text("出错了：", "Something went wrong: ") + e.Exception.Message, "EmAudio");
             };
-            using (new Tray(new WindowsAudio(), new Settings(Settings.DefaultPath), app.Shutdown)) app.Run();
+            using (var brightness = new WindowsBrightness(Settings.DefaultPath + ".checking-monitors"))
+            {
+                NetworkIcon network = null;
+                using (var tray = new Tray(new WindowsAudio(), brightness, settings, app.Shutdown, () => network?.ShowOrHide(), new WindowsMedia()))
+                using (network = new NetworkIcon(new WindowsQuickSettings(settings), settings, new WindowsNotices(), app.Shutdown, tray.ShowAbout)) app.Run();
+            }
         }
     }
 }
@@ -38,20 +47,26 @@ static class Program
 sealed class Tray : IDisposable
 {
     readonly IAudio audio;
+    readonly Settings settings;
     readonly PopupWindow popup;
     readonly TrayMenu menu;
     readonly Forms.NotifyIcon icon;
     readonly TrayWheel wheel;
     AboutWindow about;
     DateTime tooltipReadAt;
-    bool closing;
+    bool closing, tooltipWaits;
+    Icon plainIcon; // null while the icon is live
+    LiveIcon live; // null while it isn't
+    SystemSoundIcon sound; // null while the icon isn't the system's
+    int iconSize;
 
-    public Tray(IAudio audio, Settings settings, Action exit)
+    public Tray(IAudio audio, IBrightness brightness, Settings settings, Action exit, Action showNetwork = null, IMedia media = null)
     {
         this.audio = audio;
-        popup = new PopupWindow(audio, settings);
+        this.settings = settings;
+        popup = new PopupWindow(audio, brightness, settings, media);
 
-        menu = new TrayMenu(audio, settings, ShowAbout, exit);
+        menu = new TrayMenu(audio, brightness, settings, DrawIcon, ShowAbout, exit, showNetwork);
         icon = new Forms.NotifyIcon { Text = "EmAudio" };
         DrawIcon();
         icon.Visible = true;
@@ -61,7 +76,7 @@ sealed class Tray : IDisposable
         {
             if (e.Button != Forms.MouseButtons.Right) return;
             popup.HideAtOnce(); // hiding it later would take the focus from the menu and close it
-            menu.Open();
+            menu.Open(TrayWheel.AreaOf(icon));
         };
         wheel = new TrayWheel(() => TrayWheel.AreaOf(icon));
         wheel.Turned += ChangeVolume;
@@ -82,11 +97,11 @@ sealed class Tray : IDisposable
         else popup.ShowPanel();
     }
 
-    void ShowAbout()
+    public void ShowAbout()
     {
         if (about == null)
         {
-            about = new AboutWindow(() => Settings.StartsAtLogin, on => Settings.StartsAtLogin = on, Updates.FindNewestAsync);
+            about = new AboutWindow(settings.SetLanguage, Updates.FindNewestAsync);
             about.Closed += (s, e) => about = null;
             about.Show();
         }
@@ -103,12 +118,23 @@ sealed class Tray : IDisposable
             audio.SetVolume(id, (float)(Math.Max(0, Math.Min(100, percent)) / 100));
         }
         catch (Exception) { } // the device can vanish at any time; the tooltip then says so
-        ShowTooltip();
+        popup.ShowVolume();
+        // Reading the device names takes a while, so the tooltip comes after drawing the slider,
+        // and only once for several steps of the wheel.
+        if (tooltipWaits) return;
+        tooltipWaits = true;
+        popup.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            tooltipWaits = false;
+            ShowTooltip();
+        }), DispatcherPriority.Background);
     }
 
     void UpdateTooltip()
     {
-        if (DateTime.UtcNow - tooltipReadAt >= TimeSpan.FromSeconds(1)) ShowTooltip();
+        if (DateTime.UtcNow - tooltipReadAt < TimeSpan.FromSeconds(1)) return;
+        ShowTooltip();
+        popup.Expect(); // the mouse is on the icon, so a click may follow
     }
 
     /// <summary>Shows the output device and its volume.</summary>
@@ -119,11 +145,11 @@ sealed class Tray : IDisposable
         try
         {
             string id = audio.GetDefaultId(Flow.Output);
-            name = audio.List(Flow.Output).FirstOrDefault(d => d.Id == id)?.Name ?? "没有可用的输出设备";
+            name = audio.List(Flow.Output).FirstOrDefault(d => d.Id == id)?.Name ?? UiLanguage.Text("没有可用的输出设备", "No output device available");
             if (id != null)
             {
                 var (level, muted) = audio.GetVolume(id);
-                volume = "：" + Math.Round(level * 100) + "%" + (muted ? "（已静音）" : "");
+                volume = UiLanguage.Text("：", ": ") + Math.Round(level * 100) + "%" + (muted ? UiLanguage.Text("（已静音）", " (muted)") : "");
             }
         }
         catch (Exception)
@@ -136,37 +162,68 @@ sealed class Tray : IDisposable
 
     void OnPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category == UserPreferenceCategory.General) popup.Dispatcher.BeginInvoke(new Action(DrawIcon));
+        if (e.Category != UserPreferenceCategory.General) return;
+        popup.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (Forms.SystemInformation.SmallIconSize.Width != iconSize) DrawIcon();
+        }));
     }
 
+    /// <summary>Draws the icon anew, in the size that the taskbar asks for and the colours that the user chose.</summary>
     void DrawIcon()
     {
-        // Scaled to the size the taskbar asks for, in the colour that suits the taskbar.
-        int size = Forms.SystemInformation.SmallIconSize.Width;
-        using (var file = typeof(Tray).Assembly.GetManifestResourceStream(Theme.Read().Light ? "tray-light.png" : "tray-dark.png"))
-        using (var mark = Image.FromStream(file))
-        using (var bitmap = new Bitmap(size, size))
-        using (var graphics = Graphics.FromImage(bitmap))
+        iconSize = Forms.SystemInformation.SmallIconSize.Width;
+        double loudness = live?.Loudness ?? 0;
+        live?.Dispose();
+        live = null;
+        sound?.Dispose();
+        sound = null;
+        Icon old = plainIcon;
+        plainIcon = null;
+        if (settings.LiveIcon)
         {
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.DrawImage(mark, 0, 0, size, size);
-            IntPtr handle = bitmap.GetHicon();
-            var old = icon.Icon;
-            using (var borrowed = Icon.FromHandle(handle)) icon.Icon = (Icon)borrowed.Clone();
-            old?.Dispose();
-            DestroyIcon(handle);
+            using (var mark = ReadImage("tray-dark.png"))
+                live = new LiveIcon(icon, new LevelIcon(mark, iconSize, Color.White), audio.OpenAnother, () => settings.LiveIconFollowsVolume, loudness);
         }
+        else if (settings.SystemSoundIcon)
+        {
+            int look = 0;
+            try { look = SystemSoundIcon.Read(audio); }
+            catch (Exception) { } // the thread tries again
+            icon.Icon = plainIcon = SystemSoundIcon.Draw(look, iconSize);
+            SystemSoundIcon mine = null;
+            mine = sound = new SystemSoundIcon(audio.OpenAnother, look, next => popup.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (sound != mine) return; // the user chose another icon meanwhile
+                var last = plainIcon;
+                icon.Icon = plainIcon = SystemSoundIcon.Draw(next, iconSize);
+                last?.Dispose();
+            })));
+        }
+        else
+        {
+            using (var mark = ReadImage(settings.ColouredIcon ? "tray-light.png" : "tray-dark.png")) plainIcon = LevelIcon.Scale(mark, iconSize);
+            icon.Icon = plainIcon;
+        }
+        old?.Dispose();
+    }
+
+    static Bitmap ReadImage(string name)
+    {
+        using (var file = typeof(Tray).Assembly.GetManifestResourceStream(name))
+        using (var image = Image.FromStream(file)) return new Bitmap(image);
     }
 
     public void Dispose()
     {
         SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
         wheel.Dispose();
+        live?.Dispose();
+        sound?.Dispose();
+        sound = null;
         icon.Visible = false;
         icon.Dispose();
+        plainIcon?.Dispose();
     }
 
-    [DllImport("user32.dll")]
-    static extern bool DestroyIcon(IntPtr icon);
 }

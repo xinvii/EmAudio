@@ -98,7 +98,12 @@ static class AppIcons
     static ImageSource FromStoreApp(uint processId)
     {
         string appId = ReadStoreAppId(processId);
-        if (appId == null) return null;
+        return appId == null ? null : OfApp(appId);
+    }
+
+    /// <summary>The icon of a program in the start menu, by the ID that Windows knows it by.</summary>
+    public static ImageSource OfApp(string appId)
+    {
         const int IconOnly = 4;
         var kind = typeof(IShellItemImageFactory).GUID;
         SHCreateItemFromParsingName("shell:AppsFolder\\" + appId, IntPtr.Zero, ref kind, out var item);

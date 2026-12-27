@@ -7,10 +7,16 @@
     <Nullable>disable</Nullable>
     <DebugType>none</DebugType>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.9.1</Version>
+    <Version>0.24.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <!-- Only the descriptions of Windows' own interfaces, to build against. Windows 11 has the interfaces themselves. -->
+    <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.26100.1742" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+    <Reference Include="$(PkgMicrosoft_Windows_SDK_Contracts)/ref/netstandard2.0/Windows.Foundation.UniversalApiContract.winmd" Private="false" />
+    <Reference Include="$(PkgMicrosoft_Windows_SDK_Contracts)/ref/netstandard2.0/Windows.Foundation.FoundationContract.winmd" Private="false" />
+    <Reference Include="System.Runtime" />
+    <Reference Include="System.Runtime.InteropServices.WindowsRuntime" />
     <!-- The UI is written in code, not XAML, so it also builds where the Windows Desktop SDK is missing. -->
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
@@ -19,5 +25,7 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.Xml.Linq" />
   </ItemGroup>
-  <ItemGroup><EmbeddedResource Include="../src/tray-*.png;../src/about-*.png" LogicalName="%(Filename)%(Extension)" /><Compile Include="../src/*.cs" Exclude="../src/Program.cs" /><Compile Include="../src/Program.cs" /></ItemGroup><PropertyGroup><StartupObject>UiTest</StartupObject></PropertyGroup></Project>
+  <ItemGroup><EmbeddedResource Include="../src/tray-*.png;../src/about-*.png;../src/about-name.txt" LogicalName="%(Filename)%(Extension)" /><Compile Include="../src/*.cs" Exclude="../src/Program.cs" /><Compile Include="../src/Program.cs" /></ItemGroup><PropertyGroup><StartupObject>UiTest</StartupObject></PropertyGroup></Project>

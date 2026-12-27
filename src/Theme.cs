@@ -7,8 +7,14 @@ sealed class Theme
     public static readonly FontFamily Font = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
     public const double FontSize = 14;
 
+    /// <summary>For the lesser texts of the quick settings, as in the panel of Windows: tile names, states and links are 12 there, the rows of a list 14.</summary>
+    public static readonly FontFamily SmallFont = new FontFamily("Segoe UI Variable Small, Segoe UI, Microsoft YaHei UI");
+    public const double SmallFontSize = 12;
+
     public bool Light;
     public Brush Background, Border, Text, SubtleText, Hover, Track, Accent;
+    /// <summary>The quick settings' tiles, and those under the mouse or with their list open.</summary>
+    public Brush Tile, TileHover;
 
     public static Theme Read()
     {
@@ -23,9 +29,14 @@ sealed class Theme
             SubtleText = Solid(light ? 0xFF5F5F5F : 0xFFC0C0C0),
             Hover = Solid(light ? 0xFFE6E6E6 : 0xFF343434),
             Track = Solid(light ? 0xFF8A8A8A : 0xFF9A9A9A),
+            Tile = Solid(light ? 0xFFE9E9E9 : 0xFF2D2D2D),
+            TileHover = Solid(light ? 0xFFD0D0D0 : 0xFF454545),
             Accent = new SolidColorBrush(ReadAccent(light)),
         };
     }
+
+    /// <summary>Whether another one has the same colours.</summary>
+    public bool IsLike(Theme other) => Light == other.Light && ((SolidColorBrush)Accent).Color == ((SolidColorBrush)other.Accent).Color;
 
     static Color ReadAccent(bool light)
     {

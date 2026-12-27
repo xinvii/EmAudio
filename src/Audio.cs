@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 sealed class AudioDevice
 {
@@ -26,10 +28,20 @@ interface IAudio
     (float Level, bool Muted) GetVolume(string id);
     void SetVolume(string id, float level);
     void SetMuted(string id, bool muted);
+    /// <summary>
+    /// How loud a device is at this moment, from 0 to 1. Quick enough to ask many times a second.
+    /// A microphone answers 0 unless some program is recording from it, because this doesn't switch it on.
+    /// </summary>
+    float ReadPeak(string id);
+    /// <summary>Gives a background thread an object of its own, because Windows' sound objects belong to the kind of thread that made them.</summary>
+    IAudio OpenAnother();
     /// <summary>The programs that are playing or ready to play sound, for the volume mixer.</summary>
     IAppVolumes Apps { get; }
-    /// <summary>Name of the spatial sound format a playback device uses, for display.</summary>
-    string DescribeSpatialSound(string id);
+    /// <summary>The spatial sound formats that a playback device can use, "off" first. Empty when it supports none.</summary>
+    List<SpatialFormat> ListSpatialFormats(string id);
+    /// <summary>The spatial sound format chosen for a playback device; an empty id means off.</summary>
+    Guid GetSpatialFormat(string id);
+    Task SetSpatialFormatAsync(string id, Guid format);
 }
 
 sealed class WindowsAudio : IAudio
@@ -40,10 +52,22 @@ sealed class WindowsAudio : IAudio
 
     readonly IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
 
+    readonly Dictionary<string, (IAudioMeterInformation Meter, LiveMeter Filter)> meters = new Dictionary<string, (IAudioMeterInformation, LiveMeter)>();
+    readonly Stopwatch clock = Stopwatch.StartNew();
+
     public IAppVolumes Apps { get; }
 
-    public WindowsAudio() =>
-        Apps = new AppVolumes(() => List(Flow.Output).Select(d => (IAudioSessionManager2)Open(d.Id, typeof(IAudioSessionManager2))));
+    readonly AppNames names;
+
+    public WindowsAudio() : this(new AppNames()) { }
+
+    WindowsAudio(AppNames names)
+    {
+        this.names = names;
+        Apps = new AppVolumes(names, () => List(Flow.Output).Select(d => (IAudioSessionManager2)Open(d.Id, typeof(IAudioSessionManager2))));
+    }
+
+    public IAudio OpenAnother() => new WindowsAudio(names.ForReading());
 
     public List<AudioDevice> List(Flow flow)
     {
@@ -77,7 +101,7 @@ sealed class WindowsAudio : IAudio
         foreach (var role in Roles) Check(policy.SetDefaultEndpoint(id, role));
         // Trust what Windows reports afterwards, not the calls' return codes.
         if (Roles.Any(role => GetDefaultId(flow, role) != id))
-            throw new InvalidOperationException("Windows 没有接受这次切换。");
+            throw new InvalidOperationException(UiLanguage.Text("Windows 没有接受这次切换。", "Windows did not accept the change."));
     }
 
     public (float Level, bool Muted) GetVolume(string id)
@@ -92,6 +116,21 @@ sealed class WindowsAudio : IAudio
 
     public void SetMuted(string id, bool muted) => Check(OpenVolume(id).SetMute(muted, IntPtr.Zero));
 
+    public float ReadPeak(string id)
+    {
+        try
+        {
+            if (!meters.TryGetValue(id, out var meter)) meters[id] = meter = ((IAudioMeterInformation)Open(id, typeof(IAudioMeterInformation)), new LiveMeter());
+            Check(meter.Meter.GetPeakValue(out float peak));
+            return meter.Filter.Filter(peak, clock.ElapsedMilliseconds);
+        }
+        catch (Exception) // it was unplugged; it needs a new meter when it comes back
+        {
+            meters.Remove(id);
+            return 0;
+        }
+    }
+
     IAudioEndpointVolume OpenVolume(string id) => (IAudioEndpointVolume)Open(id, typeof(IAudioEndpointVolume));
 
     object Open(string id, Type service)
@@ -103,14 +142,16 @@ sealed class WindowsAudio : IAudio
         return instance;
     }
 
-    public string DescribeSpatialSound(string id) => SpatialSound.Describe(id);
+    public List<SpatialFormat> ListSpatialFormats(string id) => SpatialSound.List(id);
+    public Guid GetSpatialFormat(string id) => SpatialSound.GetCurrent(id);
+    public Task SetSpatialFormatAsync(string id, Guid format) => SpatialSound.SetAsync(id, format);
 
     static string ReadName(IPropertyStore store)
     {
         const ushort VT_LPWSTR = 31;
         var key = new PropertyKey { Format = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), Id = 14 };
         Check(store.GetValue(ref key, out var value));
-        try { return value.Type == VT_LPWSTR ? Marshal.PtrToStringUni(value.Pointer) : "未命名设备"; }
+        try { return value.Type == VT_LPWSTR ? Marshal.PtrToStringUni(value.Pointer) : UiLanguage.Text("未命名设备", "Unnamed device"); }
         finally { PropVariantClear(ref value); }
     }
 

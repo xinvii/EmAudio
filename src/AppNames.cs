@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -10,7 +11,19 @@ using System.Text;
 /// </summary>
 sealed class AppNames
 {
-    readonly Dictionary<string, (string Name, bool FromStore)> files = new Dictionary<string, (string, bool)>(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, (string Name, bool FromStore)> files;
+    readonly bool remembers;
+
+    public AppNames() : this(new ConcurrentDictionary<string, (string, bool)>(StringComparer.OrdinalIgnoreCase), true) { }
+
+    AppNames(ConcurrentDictionary<string, (string Name, bool FromStore)> files, bool remembers)
+    {
+        this.files = files;
+        this.remembers = remembers;
+    }
+
+    /// <summary>The same names for a background thread. It adds none, because Store names are only surely found on the main thread.</summary>
+    public AppNames ForReading() => new AppNames(files, false);
 
     /// <summary>The name a program gave its sound, or null. It can refer to a text in a file: "@%SystemRoot%\some.dll,-203".</summary>
     public static string OfSession(string given)
@@ -26,7 +39,11 @@ sealed class AppNames
     public string OfProgram(uint processId, string path, string windowTitle)
     {
         if (path == null) return windowTitle ?? ReadProcessName(processId);
-        if (!files.TryGetValue(path, out var file)) files[path] = file = ReadFile(processId, path);
+        if (!files.TryGetValue(path, out var file))
+        {
+            file = ReadFile(processId, path);
+            if (remembers) files[path] = file;
+        }
         return file.FromStore ? file.Name : windowTitle ?? file.Name;
     }
 
@@ -36,16 +53,27 @@ sealed class AppNames
         try { name = ReadStoreName(processId); }
         catch (Exception) { } // the file's own name will do
         if (!string.IsNullOrWhiteSpace(name)) return (name.Trim(), true);
+        return (OfFile(path), false);
+    }
+
+    /// <summary>The description in a program's file, or else the file's own name.</summary>
+    public static string OfFile(string path)
+    {
+        string name = null;
         try { name = FileVersionInfo.GetVersionInfo(path).FileDescription; }
         catch (Exception) { }
-        if (string.IsNullOrWhiteSpace(name)) name = System.IO.Path.GetFileNameWithoutExtension(path);
-        return (name.Trim(), false);
+        return (string.IsNullOrWhiteSpace(name) ? System.IO.Path.GetFileNameWithoutExtension(path) : name).Trim();
     }
 
     static string ReadStoreName(uint processId)
     {
         string appId = AppIcons.ReadStoreAppId(processId);
-        if (appId == null) return null;
+        return appId == null ? null : OfApp(appId);
+    }
+
+    /// <summary>The name of a program in the start menu, by the ID that Windows knows it by.</summary>
+    public static string OfApp(string appId)
+    {
         var kind = typeof(IShellItem).GUID;
         SHCreateItemFromParsingName("shell:AppsFolder\\" + appId, IntPtr.Zero, ref kind, out var item);
         item.GetDisplayName(0, out string name);
@@ -56,7 +84,7 @@ sealed class AppNames
     static string ReadProcessName(uint processId)
     {
         try { using (var process = Process.GetProcessById((int)processId)) return process.ProcessName; }
-        catch (Exception) { return "程序 " + processId; }
+        catch (Exception) { return UiLanguage.Text("程序 ", "Process ") + processId; }
     }
 
     /// <summary>The title of each process's main window: its frontmost visible one that doesn't belong to another window.</summary>

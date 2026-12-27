@@ -41,7 +41,7 @@ sealed class MixerRow
 
         mute = PopupWindow.FlatButton(theme, AppIcon(app), false, new CornerRadius(4));
         mute.Height = 44;
-        mute.ToolTip = "静音或取消静音";
+        mute.ToolTip = UiLanguage.Text("静音或取消静音", "Mute or unmute");
         mute.Click += (s, e) => MuteChosen?.Invoke(!muted);
         row.Children.Add(mute);
 
@@ -68,8 +68,8 @@ sealed class MixerRow
     public void Show(AppVolume app)
     {
         name.Text = app.Name;
-        AutomationProperties.SetName(mute, app.Name + "，静音");
-        AutomationProperties.SetName(slider, app.Name + "，音量");
+        AutomationProperties.SetName(mute, app.Name + UiLanguage.Text("，静音", ", mute"));
+        AutomationProperties.SetName(slider, app.Name + UiLanguage.Text("，音量", ", volume"));
         muted = app.Muted;
         int percent = (int)Math.Round(app.Level * 100);
         slider.ShowLevel(percent);
@@ -80,10 +80,18 @@ sealed class MixerRow
         muteMark.Visibility = muted ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    /// <summary>Moves the green bar towards how loud the program is.</summary>
+    public void ShowPeak(float peak, double secondsPassed) => slider.Peak = PeakBar.Step(slider.Peak, muted ? 0 : peak, secondsPassed);
+
     UIElement AppIcon(AppVolume app)
     {
-        var image = app.IsSystem ? null : AppIcons.Find(app);
         if (app.IsSystem) return PopupWindow.Glyph(new Path { Data = Icons.SystemSounds, Fill = theme.Text });
+        return AppIcon(AppIcons.Find(app), theme);
+    }
+
+    /// <summary>A program's icon as an element, or the one for programs without any.</summary>
+    internal static FrameworkElement AppIcon(ImageSource image, Theme theme)
+    {
         if (image == null)
         {
             var icon = new Grid();

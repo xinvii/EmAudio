@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -10,23 +11,27 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using Path = System.Windows.Shapes.Path;
 
-/// <summary>The about window: version, start at login, and the way to the program's GitHub page.</summary>
+/// <summary>The about window: version, language, and the way to the program's GitHub page.</summary>
 sealed class AboutWindow : Window
 {
     const double ShadowSpace = 32;
 
     readonly Theme theme = Theme.Read();
     readonly Func<Task<Version>> findNewest;
-    readonly TextBlock updateText;
+    readonly Action<string> saveLanguage;
+    TextBlock updateText;
+    ContextMenu languageMenu;
+    DateTime languageMenuLeftAt;
     bool checking, updateFound;
 
-    public AboutWindow(Func<bool> startsAtLogin, Action<bool> setStartsAtLogin, Func<Task<Version>> findNewest)
+    public AboutWindow(Action<string> saveLanguage, Func<Task<Version>> findNewest)
     {
+        this.saveLanguage = saveLanguage;
         this.findNewest = findNewest;
-        Title = "关于 EmAudio";
         Width = 400 + 2 * ShadowSpace;
-        Height = 300 + 2 * ShadowSpace;
+        Height = 274 + 2 * ShadowSpace;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         WindowStyle = WindowStyle.None;
@@ -36,7 +41,16 @@ sealed class AboutWindow : Window
         FontSize = Theme.FontSize;
         Foreground = theme.Text;
         UseLayoutRounding = true;
+        InputMethod.SetIsInputMethodSuspended(this, true); // see PopupWindow
+        Content = Build();
+        Loaded += (s, e) => Motion.FadeIn((FrameworkElement)Content, Motion.Normal);
+        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape && languageMenu?.IsOpen != true) Close(); };
+    }
 
+    /// <summary>Builds what the window shows, in the language in use.</summary>
+    FrameworkElement Build()
+    {
+        Title = UiLanguage.Text("关于 EmAudio", "About EmAudio");
         var title = new DockPanel { Height = 32, Background = Brushes.Transparent };
         title.MouseLeftButtonDown += (s, e) => DragMove();
         var close = PopupWindow.FlatButton(theme, PopupWindow.Glyph(new Path
@@ -49,34 +63,28 @@ sealed class AboutWindow : Window
         }), false, new CornerRadius(4));
         close.Width = 32;
         close.Click += (s, e) => Close();
-        AutomationProperties.SetName(close, "关闭");
+        AutomationProperties.SetName(close, UiLanguage.Text("关闭", "Close"));
         DockPanel.SetDock(close, Dock.Right);
         title.Children.Add(close);
-        title.Children.Add(Text("关于", 14, theme.SubtleText, new Thickness(12, 0, 0, 0)));
+        title.Children.Add(Text(UiLanguage.Text("关于", "About"), 14, theme.SubtleText, new Thickness(12, 0, 0, 0)));
 
-        var name = Text("EmAudio", 24, theme.Text, default);
-        name.FontWeight = FontWeights.Bold;
-        var names = Row(29, 16, name,
-            Text(Updates.Current.ToString(3), 12, theme.SubtleText, new Thickness(20, 0, 10, 0)),
-            Text("edit by xinvii", 12, theme.SubtleText, new Thickness(20, 0, 10, 0)));
+        var names = Row(33, 6, ProgramName(),
+            Text(Updates.Current.ToString(3), 12, theme.SubtleText, new Thickness(10, 0, 10, 0)),
+            Text("edit by xinvii", 12, theme.SubtleText, default));
 
-        var atLogin = Switch(startsAtLogin());
-        atLogin.Checked += (s, e) => SetLogin(setStartsAtLogin, true);
-        atLogin.Unchecked += (s, e) => SetLogin(setStartsAtLogin, false);
-        AutomationProperties.SetName(atLogin, "开机自动启动");
-        var login = Row(41, 16, Text("开机自动启动", 14, theme.Text, new Thickness(0, 0, 10, 0)), atLogin);
+        var language = Row(41, 6, LanguageButton());
 
-        updateText = Text("检查更新", 14, theme.Text, new Thickness(12, 0, 12, 0));
-        var links = Row(36, 16,
+        updateText = Text(UiLanguage.Text("检查更新", "Check for updates"), 14, theme.Text, new Thickness(12, 0, 12, 0));
+        var links = Row(36, 6,
             Link(Text("GitHub", 14, theme.Text, new Thickness(12, 0, 12, 0)), () => OpenPage(Updates.Page), 0),
-            Link(Text("反馈", 14, theme.Text, new Thickness(12, 0, 12, 0)), () => OpenPage(Updates.FeedbackPage), 8),
+            Link(Text(UiLanguage.Text("反馈", "Feedback"), 14, theme.Text, new Thickness(12, 0, 12, 0)), () => OpenPage(Updates.FeedbackPage), 8),
             Link(updateText, CheckForUpdate, 8));
 
         var body = new StackPanel { Margin = new Thickness(4, 4, 4, 0) };
         body.Children.Add(title);
         body.Children.Add(Mark());
         body.Children.Add(names);
-        body.Children.Add(login);
+        body.Children.Add(language);
         body.Children.Add(links);
 
         var root = new Grid { Margin = new Thickness(ShadowSpace) };
@@ -94,9 +102,68 @@ sealed class AboutWindow : Window
             CornerRadius = new CornerRadius(8),
             Child = body,
         });
-        Content = root;
-        Loaded += (s, e) => Motion.FadeIn(root, Motion.Normal);
-        PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) Close(); };
+        return root;
+    }
+
+    /// <summary>How far the language button reaches beyond its text, to have room for the highlight.</summary>
+    const double LanguagePadding = 8;
+
+    Button LanguageButton()
+    {
+        string inUse = UiLanguage.IsChinese ? ChineseName : EnglishName;
+        string label = UiLanguage.Text("语言：", "Language: ");
+        var name = Text(inUse, 14, theme.Text, new Thickness(0, 0, LanguagePadding, 0));
+        var texts = new StackPanel { Orientation = Orientation.Horizontal };
+        texts.Children.Add(Text(label.TrimEnd(), 14, theme.Text, new Thickness(LanguagePadding, 0, label.EndsWith(" ") ? 4 : 0, 0)));
+        texts.Children.Add(name);
+        var button = PopupWindow.FlatButton(theme, texts, false, new CornerRadius(4));
+        button.Height = 32;
+        AutomationProperties.SetName(button, label + inUse);
+        // The press that begins a click already closes an open menu, so what the click means is decided at the press.
+        bool closes = false;
+        button.PreviewMouseLeftButtonDown += (s, e) => closes = DateTime.UtcNow - languageMenuLeftAt < TimeSpan.FromMilliseconds(200);
+        button.Click += (s, e) =>
+        {
+            if (!closes) OpenLanguageMenu(button, name);
+            closes = false;
+        };
+        return button;
+    }
+
+    // Each language goes by its own name, so that everyone finds theirs.
+    const string ChineseName = "简体中文", EnglishName = "English";
+
+    /// <summary>Opens the menu below the button, its texts in line with the name of the language in use.</summary>
+    void OpenLanguageMenu(Button button, TextBlock name)
+    {
+        const double border = 1, padding = 8, itemPadding = 8, between = 4;
+        languageMenu = SmallMenu.Create(this, theme.Background, theme.Border, new Thickness(padding), small: false);
+        void Add(string name, string language)
+        {
+            var item = SmallMenu.Item(name, theme, 19, 4, itemPadding, () => ChooseLanguage(language));
+            if (languageMenu.Items.Count > 0) item.Margin = new Thickness(0, between, 0, 0);
+            languageMenu.Items.Add(item);
+            if (language == UiLanguage.Chosen) languageMenu.Opened += (s, e) => item.Focus(); // which highlights it
+        }
+        Add(UiLanguage.Text("系统设置", "System default"), null);
+        Add(ChineseName, UiLanguage.Chinese);
+        Add(EnglishName, UiLanguage.English);
+        languageMenu.PlacementTarget = button;
+        languageMenu.Placement = PlacementMode.Bottom;
+        languageMenu.HorizontalOffset = name.TranslatePoint(new Point(), button).X - SmallMenu.ShadowSpace - border - padding - itemPadding;
+        languageMenu.VerticalOffset = -SmallMenu.ShadowSpace;
+        Mouse.AddPreviewMouseDownOutsideCapturedElementHandler(languageMenu, (s, e) => languageMenuLeftAt = DateTime.UtcNow);
+        languageMenu.IsOpen = true;
+    }
+
+    void ChooseLanguage(string language)
+    {
+        if (language == UiLanguage.Chosen) return;
+        UiLanguage.Chosen = language;
+        updateFound = false; // the new button starts from the beginning
+        Content = Build();
+        try { saveLanguage(language); }
+        catch (Exception error) { MessageBox.Show(this, UiLanguage.Text("没能保存语言：", "Couldn't save the language: ") + error.Message, "EmAudio"); }
     }
 
     async void CheckForUpdate()
@@ -108,26 +175,31 @@ sealed class AboutWindow : Window
             return;
         }
         checking = true;
-        updateText.Text = "正在检查…";
+        updateText.Text = UiLanguage.Text("正在检查…", "Checking…");
         try
         {
             var newest = await findNewest();
             updateFound = newest > Updates.Current;
-            updateText.Text = updateFound ? "下载 " + newest : newest == null ? "还没有发布版本" : "已是最新版本";
+            updateText.Text = updateFound ? UiLanguage.Text("下载 ", "Download ") + newest : newest == null ? UiLanguage.Text("还没有发布版本", "No release yet") : UiLanguage.Text("已是最新版本", "Up to date");
         }
         catch (Exception) // no network, or GitHub's hourly limit
         {
-            updateText.Text = "检查失败，重试";
+            updateText.Text = UiLanguage.Text("检查失败，重试", "Failed, try again");
         }
         checking = false;
     }
 
     static void OpenPage(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
 
-    void SetLogin(Action<bool> set, bool on)
+    /// <summary>The program's name in the design's typeface, Parisienne, as outlines, because Windows doesn't have it.</summary>
+    UIElement ProgramName()
     {
-        try { set(on); }
-        catch (Exception error) { MessageBox.Show(this, "没能更改开机自动启动：" + error.Message, "EmAudio"); }
+        using (var outlines = new StreamReader(typeof(AboutWindow).Assembly.GetManifestResourceStream("about-name.txt")))
+        {
+            var name = new Path { Data = Geometry.Parse("F1 " + outlines.ReadToEnd()), Fill = theme.Text, Width = 93, Height = 33 };
+            AutomationProperties.SetName(name, "EmAudio");
+            return name;
+        }
     }
 
     UIElement Mark()
@@ -140,32 +212,6 @@ sealed class AboutWindow : Window
         var image = new Image { Source = picture, Width = 88, Height = 88 };
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
         return image;
-    }
-
-    ToggleButton Switch(bool on)
-    {
-        var grid = new FrameworkElementFactory(typeof(Grid));
-        var back = new FrameworkElementFactory(typeof(Border), "back");
-        back.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
-        back.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        back.SetValue(Border.BorderBrushProperty, theme.Track);
-        back.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        var knob = new FrameworkElementFactory(typeof(Ellipse), "knob");
-        knob.SetValue(WidthProperty, 14.0);
-        knob.SetValue(HeightProperty, 14.0);
-        knob.SetValue(MarginProperty, new Thickness(1));
-        knob.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Left);
-        knob.SetValue(Shape.FillProperty, theme.SubtleText);
-        grid.AppendChild(back);
-        grid.AppendChild(knob);
-        var isOn = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-        isOn.Setters.Add(new Setter(Border.BackgroundProperty, theme.Accent, "back"));
-        isOn.Setters.Add(new Setter(Border.BorderBrushProperty, theme.Accent, "back"));
-        isOn.Setters.Add(new Setter(HorizontalAlignmentProperty, HorizontalAlignment.Right, "knob"));
-        isOn.Setters.Add(new Setter(Shape.FillProperty, Brushes.White, "knob"));
-        var template = new ControlTemplate(typeof(ToggleButton)) { VisualTree = grid };
-        template.Triggers.Add(isOn);
-        return new ToggleButton { Width = 32, Height = 16, IsChecked = on, Template = template, VerticalAlignment = VerticalAlignment.Center };
     }
 
     Button Link(TextBlock text, Action open, double gap)

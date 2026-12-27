@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
@@ -16,8 +17,8 @@ sealed class SliderTrack : Track
         // Each bar reaches half a thumb further, so the two meet under the thumb's centre and
         // no gap shows beside it. The thumb is added last, which draws it on top.
         const double reach = ThumbSize / 2;
-        DecreaseRepeatButton = Bar(AccentKey, Slider.DecreaseLarge, new Thickness(0, 0, -reach, 0));
-        IncreaseRepeatButton = Bar(RestKey, Slider.IncreaseLarge, new Thickness(-reach, 0, 0, 0));
+        DecreaseRepeatButton = Bar(AccentKey, Slider.DecreaseLarge, new Thickness(0, 0, -reach, 0), true);
+        IncreaseRepeatButton = Bar(RestKey, Slider.IncreaseLarge, new Thickness(-reach, 0, 0, 0), false);
 
         var grid = new FrameworkElementFactory(typeof(Grid));
         grid.AppendChild(Circle(ThumbSize, RingKey));
@@ -54,7 +55,7 @@ sealed class SliderTrack : Track
         return new BeginStoryboard { Storyboard = story };
     }
 
-    static RepeatButton Bar(string brushKey, System.Windows.Input.ICommand command, Thickness margin)
+    static RepeatButton Bar(string brushKey, System.Windows.Input.ICommand command, Thickness margin, bool showsPeak)
     {
         var area = new FrameworkElementFactory(typeof(Grid));
         area.SetValue(Panel.BackgroundProperty, Brushes.Transparent); // clickable beyond the thin bar
@@ -64,6 +65,14 @@ sealed class SliderTrack : Track
         bar.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
         bar.SetResourceReference(Border.BackgroundProperty, brushKey);
         area.AppendChild(bar);
+        if (showsPeak)
+        {
+            var peak = new FrameworkElementFactory(typeof(PeakBar));
+            peak.SetValue(HeightProperty, 4.0);
+            peak.SetValue(MarginProperty, margin);
+            peak.SetBinding(PeakBar.PeakProperty, new Binding(nameof(LevelSlider.Peak)) { RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor, typeof(LevelSlider), 1) });
+            area.AppendChild(peak);
+        }
         return new RepeatButton
         {
             Command = command,

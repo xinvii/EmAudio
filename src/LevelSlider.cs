@@ -7,10 +7,20 @@ using System.Windows.Input;
 /// <summary>A 0 to 100 volume slider that tells the user's changes apart from refreshed values.</summary>
 sealed class LevelSlider : Slider
 {
-    bool showing;
+    bool showing, pressing, gliding;
+    int glides;
 
     /// <summary>Raised with a level from 0 to 1 when the user moves the slider.</summary>
     public event Action<float> LevelChosen;
+
+    public static readonly DependencyProperty PeakProperty = DependencyProperty.Register(nameof(Peak), typeof(double), typeof(LevelSlider));
+
+    /// <summary>How loud the sound is at this moment, from 0 to 1. Stays 0 where it isn't shown.</summary>
+    public double Peak
+    {
+        get => (double)GetValue(PeakProperty);
+        set => SetValue(PeakProperty, value);
+    }
 
     public LevelSlider()
     {
@@ -19,6 +29,7 @@ sealed class LevelSlider : Slider
         LargeChange = 10;
         IsMoveToPointEnabled = true;
         FocusVisualStyle = null;
+        InputMethod.SetIsInputMethodSuspended(this, true); // see PopupWindow
         Margin = new Thickness(4, 0, 4, 0);
 
         var holder = new FrameworkElementFactory(typeof(Grid));
@@ -42,7 +53,10 @@ sealed class LevelSlider : Slider
     {
         var thumb = (GetTemplateChild("PART_Track") as Track)?.Thumb;
         bool beside = thumb != null && !thumb.IsMouseOver;
-        base.OnPreviewMouseLeftButtonDown(e);
+        pressing = true; // the thumb has to be under the mouse at once
+        StopGliding();
+        try { base.OnPreviewMouseLeftButtonDown(e); }
+        finally { pressing = false; }
         if (!beside) return;
         UpdateLayout(); // the thumb remembers where on it the mouse took hold, so it has to be in place first
         thumb.RaiseEvent(new MouseButtonEventArgs(e.MouseDevice, e.Timestamp, e.ChangedButton) { RoutedEvent = MouseLeftButtonDownEvent, Source = thumb });
@@ -52,6 +66,28 @@ sealed class LevelSlider : Slider
     protected override void OnValueChanged(double oldValue, double newValue)
     {
         base.OnValueChanged(oldValue, newValue);
+        if (!pressing && !IsMouseCaptureWithin) GlideFrom(oldValue);
         if (!showing) LevelChosen?.Invoke((float)(newValue / 100));
+    }
+
+    /// <summary>
+    /// Lets the thumb glide to a value set by the wheel, the keyboard or another program. Only the track is animated,
+    /// so the slider has its new value at once, and the next step of the wheel counts from there.
+    /// </summary>
+    void GlideFrom(double oldValue)
+    {
+        if (!(GetTemplateChild("PART_Track") is Track track) || !IsVisible) return;
+        double from = gliding ? track.Value : oldValue; // goes on from where the thumb is now
+        gliding = true;
+        int glide = ++glides;
+        Motion.Run(track, Track.ValueProperty, from, Value, Motion.Normal, Motion.Follow, () => { if (glide == glides) gliding = false; });
+    }
+
+    void StopGliding()
+    {
+        if (!gliding) return;
+        gliding = false;
+        (GetTemplateChild("PART_Track") as Track)?.BeginAnimation(Track.ValueProperty, null);
+        UpdateLayout();
     }
 }

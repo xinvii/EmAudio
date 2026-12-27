@@ -10,6 +10,8 @@ static class Motion
 
     /// <summary>For things that appear or move: starts fast and settles gently.</summary>
     public static readonly KeySpline Settle = Freeze(new KeySpline(0, 0, 0, 1));
+    /// <summary>For things that follow a series of small steps, where a faster start would show every step as a jerk.</summary>
+    public static readonly KeySpline Follow = Freeze(new KeySpline(0.2, 0.5, 0.4, 1));
     /// <summary>For things that leave: starts gently and speeds up.</summary>
     public static readonly KeySpline Leave = Freeze(new KeySpline(1, 0, 1, 1));
 
