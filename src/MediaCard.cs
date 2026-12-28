@@ -7,7 +7,6 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -58,6 +57,9 @@ sealed class MediaCard : Grid
         ShowCard();
     }
 
+    /// <summary>Ends when the panel has slid in. A new card waits for that, as making it would hold up the slide.</summary>
+    public Func<Task> Opened { get; set; } = () => Task.CompletedTask;
+
     /// <summary>Follows the programs from now on.</summary>
     public void Start()
     {
@@ -97,6 +99,7 @@ sealed class MediaCard : Grid
             try { list = await Task.Run(media.List); }
             catch (Exception) { list = new List<Playing>(); }
             readAt = DateTime.UtcNow;
+            if (isOpen) await Opened();
             if (isOpen) ShowCard();
         }
         while (readAgain);
@@ -132,7 +135,7 @@ sealed class MediaCard : Grid
         shownState = state;
         bool appears = Visibility != Visibility.Visible;
         Children.Clear();
-        Children.Add(new Border { CornerRadius = new CornerRadius(8), Background = theme.Background, Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 8, Direction = 270, Opacity = 0.28 } });
+        Children.Add(new PanelShadow(theme.Background));
         var rows = new StackPanel { Margin = new Thickness(18, 12, 18, 10) };
         rows.Children.Add(AppRow(playing));
         rows.Children.Add(Content(playing));

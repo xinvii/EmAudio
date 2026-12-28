@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -14,9 +15,10 @@ sealed class CalendarPanels : Canvas
     double room = double.PositiveInfinity;
 
     /// <param name="open">Opens an address.</param>
-    public CalendarPanels(double width, Settings settings, INotices notices, FocusTimer focus, Action<string> open, Action<string> showError)
+    /// <param name="opened">Ends when the panel has slid in.</param>
+    public CalendarPanels(double width, Settings settings, INotices notices, FocusTimer focus, Action<string> open, Action<string> showError, Func<Task> opened)
     {
-        this.notices = new NoticeCard(notices, open, showError) { Margin = new Thickness(0, 0, 0, Between) };
+        this.notices = new NoticeCard(notices, open, showError) { Margin = new Thickness(0, 0, 0, Between), Opened = opened };
         calendar = new CalendarCard(settings, focus, showError);
         calendar.UnfoldedOrFolded += Fit;
         // A canvas without height takes no room itself, and lets the stack grow upwards from the panel's edge.

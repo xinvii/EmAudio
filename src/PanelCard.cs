@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 
 /// <summary>A panel of its own that stands above the quick settings, with buttons as those of Windows' notification centre.</summary>
 abstract class PanelCard : Grid
@@ -23,7 +22,7 @@ abstract class PanelCard : Grid
     protected void Fill(UIElement content)
     {
         Children.Clear();
-        Children.Add(new Border { CornerRadius = new CornerRadius(8), Background = theme.Background, Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 8, Direction = 270, Opacity = 0.28 } });
+        Children.Add(new PanelShadow(theme.Background));
         Children.Add(new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = theme.Border, Background = theme.Background, Child = content });
     }
 

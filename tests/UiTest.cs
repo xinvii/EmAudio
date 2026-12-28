@@ -34,6 +34,7 @@ static class UiTest {
  static void Is(bool ok,string what){ Console.WriteLine((ok?"PASS ":"FAIL ")+what); if(!ok) bad++; }
  [STAThread] static int Main(string[] args){
   if(args.Length>0&&args[0].StartsWith("quick")) return QuickTest.Run(args);
+  if(args.Length>0&&(args[0]=="frames"||args[0]=="cut"||args[0]=="shadow")){ UiLanguage.Chosen="zh"; new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown}; System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); return args[0]=="cut"?FrameTest.Cut():args[0]=="shadow"?FrameTest.Shadows():FrameTest.Do(args.Length>1?args[1]:"new"); }
   UiLanguage.Chosen=args.Length>1?args[1]:"zh"; new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown}; var a=new Fake(); var br=new FakeBrightness(); var file=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"),"settings.txt"); var set=new Settings(file);
   w=new PopupWindow(a,br,set); w.FontFamily=new FontFamily("Noto Sans CJK SC"); w.WarmUp(); Console.WriteLine("animations "+Motion.Enabled); w.ShowPanel();
   if(args.Length<2) { var t=new[]{"输出","输入","合成","空间音效"}.Select(n=>{ var b=All<Button>(w).First(x=>N(x).StartsWith(n)); return new Rect(b.TranslatePoint(new Point(),Panel),b.RenderSize); }).ToList(); Console.WriteLine("tabs "+string.Join(" ",t)); Is(t.All(r=>Math.Abs(r.Width-82)<.01)&&Enumerable.Range(1,3).All(i=>Math.Abs(t[i].Left-t[i-1].Right-2)<.01)&&Math.Abs(t[0].Left+t[3].Right-360)<.01,"tabs have equal widths and gaps"); }
@@ -69,7 +70,7 @@ static class UiTest {
    Pump(1500); Slide(S("音量"),"output volume",()=>a.V["2"]); Click("输入"); Pump(500); a.V["m1"]=.1f; Pump(700); Slide(S("麦克风音量"),"microphone volume",()=>a.V["m1"]); Click("合成"); Pump(500); Slide(S("音乐播放器"),"app volume",()=>a.A.L[2].Level); 
    return bad; }
   if(args.Length>0&&args[0]=="about"){ w.HideAtOnce(); Func<System.Threading.Tasks.Task<Version>> find=()=>System.Threading.Tasks.Task.FromResult<Version>(new Version(9,1,0)); var d=new AboutWindow(set.SetLanguage,()=>find()){FontFamily=new FontFamily("Noto Sans CJK SC")}; d.Show(); Pump(500);
-   var card=(FrameworkElement)((Grid)d.Content).Children[1]; Shot("d-about",card); Is(card.ActualWidth==400&&card.ActualHeight==274,"about size"); Is(All<TextBlock>(d).Any(t=>t.Text=="0.24.2")&&All<TextBlock>(d).Any(t=>t.Text=="edit by xinvii"),"version and author");
+   var card=(FrameworkElement)((Grid)d.Content).Children[1]; Shot("d-about",card); Is(card.ActualWidth==400&&card.ActualHeight==274,"about size"); Is(All<TextBlock>(d).Any(t=>t.Text=="0.25.0")&&All<TextBlock>(d).Any(t=>t.Text=="edit by xinvii"),"version and author");
    foreach(var c in All<FrameworkElement>(d).Where(x=>x is ButtonBase||x is TextBlock||x is Image)){ var q=c.TranslatePoint(new Point(),card); Console.WriteLine("  "+c.GetType().Name+" "+((c as TextBlock)?.Text??N(c))+" "+Math.Round(q.X,1)+","+Math.Round(q.Y,1)+" "+Math.Round(c.ActualWidth,1)+"x"+Math.Round(c.ActualHeight,1)); }
    { // the language menu, with the real mouse
     void Press(FrameworkElement e){ var q=e.PointToScreen(new Point(e.ActualWidth/2,e.ActualHeight/2)); SetCursorPos((int)q.X,(int)q.Y); mouse_event(1,1,0,0,IntPtr.Zero); Pump(200); mouse_event(2,0,0,0,IntPtr.Zero); Pump(80); mouse_event(4,0,0,0,IntPtr.Zero); Pump(500); }

@@ -98,7 +98,7 @@ sealed class PopupWindow : SlidingPanel
             if (tabDrag != null) EndTabDrag(false);
         };
 
-        if (media != null) holder.Children.Add(card = new MediaCard(media));
+        if (media != null) holder.Children.Add(card = new MediaCard(media) { Opened = () => Opened });
 
         // Picks up devices plugged in and volume changed elsewhere while the panel is open.
         refresh = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };

@@ -1,20 +1,22 @@
 using System;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using System.Windows.Threading;
 
 /// <summary>
 /// A panel that slides out from behind the taskbar, above the icons next to the clock, and closes when it loses the focus.
 /// The window itself is transparent and keeps its size, so that the panel can move and grow smoothly inside it.
+/// While the panel holds still, the empty part of the window above it is cut off, or it would take the clicks there.
 /// </summary>
 abstract class SlidingPanel : Window
 {
     protected const double PanelWidth = 360;
     protected const double Gap = 12;
-    const double ShadowSpace = 32;
+    const double ShadowSpace = PanelShadow.Reach;
 
     protected Theme theme;
     protected readonly Grid root = new Grid();
@@ -27,7 +29,14 @@ abstract class SlidingPanel : Window
     /// <summary>The most that the window may take of the screen's height.</summary>
     protected virtual double MostHeight => 900;
     readonly TranslateTransform slide = new TranslateTransform();
-    readonly Border shadow;
+    PanelShadow shadow;
+    /// <summary>Waits until the panel has held still for a moment.</summary>
+    readonly DispatcherTimer still = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+    double height;
+    bool isCut;
+    /// <summary>Set until the first picture of the opened panel is drawn.</summary>
+    EventHandler firstPicture;
+    TaskCompletionSource<bool> opening = new TaskCompletionSource<bool>();
 
     /// <summary>When the panel last closed, so a click on the tray icon can tell "close" from "open".</summary>
     public DateTime ClosedAt { get; private set; }
@@ -36,7 +45,6 @@ abstract class SlidingPanel : Window
     {
         Title = "EmAudio";
         Width = ShadowSpace + PanelWidth + Gap;
-        AllowsTransparency = true;
         Background = Brushes.Transparent;
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -50,21 +58,23 @@ abstract class SlidingPanel : Window
         InputMethod.SetIsInputMethodSuspended(this, true);
         Resources.MergedDictionaries.Add(SlimScrollBar.Style);
 
-        shadow = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 8, Direction = 270, Opacity = 0.28 },
-        };
         frame = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true };
         holder.Width = PanelWidth;
         holder.HorizontalAlignment = HorizontalAlignment.Right;
         holder.VerticalAlignment = VerticalAlignment.Bottom;
         holder.Margin = new Thickness(0, 0, Gap, Gap);
         holder.RenderTransform = slide;
-        holder.Children.Add(shadow);
         holder.Children.Add(frame);
         root.Children.Add(holder);
         Content = root;
+        SourceInitialized += (s, e) => GlassWindow.Apply(this);
+        still.Tick += (s, e) => CutToSize();
+        // Whatever a press starts has the room already, and the window doesn't change while a menu is open.
+        PreviewMouseDown += (s, e) => MakeRoom();
+        LayoutUpdated += (s, e) =>
+        {
+            if (IsVisible && Math.Abs(holder.ActualHeight + Above - height) > 0.1) MakeRoom();
+        };
 
         Deactivated += (s, e) => { if (!StaysWithoutFocus()) HidePanel(); };
     }
@@ -85,7 +95,9 @@ abstract class SlidingPanel : Window
     {
         theme = Theme.Read();
         Foreground = theme.Text;
-        shadow.Background = frame.Background = theme.Background;
+        frame.Background = theme.Background;
+        holder.Children.Remove(shadow);
+        holder.Children.Insert(0, shadow = new PanelShadow(theme.Background));
         frame.BorderBrush = theme.Border;
         Resources[SliderTrack.AccentKey] = theme.Accent;
         Resources[SliderTrack.RestKey] = theme.Track;
@@ -113,32 +125,107 @@ abstract class SlidingPanel : Window
 
     public void ShowPanel()
     {
-        bool returning = IsVisible; // clicked again while it was sliding away
         OnShowing();
-        double from = slide.Y;
+        if (IsVisible) // clicked again while it was sliding away
+        {
+            bool waits = firstPicture != null;
+            closing = false;
+            holder.IsHitTestVisible = true;
+            if (!waits) SlideIn(slide.Y);
+            Activate();
+            if (!waits) OnShown();
+            return;
+        }
         closing = false;
         holder.IsHitTestVisible = true;
-        if (!returning)
+        opening = new TaskCompletionSource<bool>();
+        Prepare();
+        // The first picture takes the longest, and the slide would jump if it started before. So the panel is first drawn
+        // in its place, too faint to be seen, but not wholly transparent, as WPF would leave that out.
+        // The window stays off the screen meanwhile, as Windows would show its last picture from before.
+        slide.BeginAnimation(TranslateTransform.YProperty, null);
+        holder.BeginAnimation(OpacityProperty, null);
+        holder.Opacity = 0.01;
+        GlassWindow.Cloak(this, true);
+        MakeRoom();
+        Show();
+        // A hidden window isn't laid out, so the panel's height is only known once it is shown.
+        root.InvalidateMeasure();
+        holder.InvalidateMeasure();
+        UpdateLayout();
+        KeepAsPicture(true);
+        AfterFirstPicture(() =>
         {
-            Prepare();
-            // A hidden window isn't laid out, so the panel's height is only known once it is shown.
-            // It stays invisible until then, or it would flash up in its final place.
-            holder.Opacity = 0;
-            Show();
-            root.InvalidateMeasure();
-            holder.InvalidateMeasure();
-            UpdateLayout();
-            from = SlideDistance;
+            GlassWindow.Cloak(this, false);
             holder.Opacity = 1;
             Motion.FadeIn(holder, Motion.Fast);
-        }
-        Motion.Run(slide, TranslateTransform.YProperty, from, 0, Motion.Slow, Motion.Settle);
+            SlideIn(SlideDistance);
+        });
         Activate();
         OnShown();
     }
 
+    /// <summary>Does something as soon as WPF has drawn what there is now.</summary>
+    void AfterFirstPicture(Action then)
+    {
+        TimeSpan? first = null;
+        firstPicture = (s, e) =>
+        {
+            // The event comes before each picture, and sometimes twice.
+            var time = ((RenderingEventArgs)e).RenderingTime;
+            if (first == null) first = time;
+            if (time == first) return;
+            StopWaiting();
+            then();
+        };
+        CompositionTarget.Rendering += firstPicture;
+    }
+
+    void StopWaiting()
+    {
+        CompositionTarget.Rendering -= firstPicture;
+        firstPicture = null;
+    }
+
+    void SlideIn(double from)
+    {
+        KeepAsPicture(true);
+        Motion.Run(slide, TranslateTransform.YProperty, from, 0, Motion.Slow, Motion.Settle, () =>
+        {
+            if (closing) return;
+            KeepAsPicture(false);
+            opening.TrySetResult(true);
+        });
+    }
+
+    /// <summary>Ends when the panel no longer slides in. What was read meanwhile waits for that, as showing it would hold up the slide.</summary>
+    protected Task Opened => opening.Task;
+
+    /// <summary>While the panel slides, WPF moves one picture of it instead of drawing all its parts each time.</summary>
+    void KeepAsPicture(bool keep) =>
+        holder.CacheMode = keep ? new BitmapCache(VisualTreeHelper.GetDpi(this).PixelsPerDip) { SnapsToDevicePixels = true } : null;
+
     /// <summary>How far down the panel has to move to be out of sight.</summary>
     double SlideDistance => holder.ActualHeight + Above + Gap;
+
+    /// <summary>Gives the panel the whole window to move and grow in, until it holds still again.</summary>
+    void MakeRoom()
+    {
+        height = holder.ActualHeight + Above;
+        if (isCut) GlassWindow.CutAbove(this, null);
+        isCut = false;
+        still.Stop();
+        still.Start();
+    }
+
+    void CutToSize()
+    {
+        if (Mouse.Captured != null) return; // something is dragged, or a menu is open; asked again later
+        still.Stop();
+        if (!IsVisible || closing) return;
+        GlassWindow.CutAbove(this, Math.Max(0, ActualHeight - Gap - height - ShadowSpace));
+        isCut = true;
+    }
 
     public void HidePanel()
     {
@@ -147,6 +234,12 @@ abstract class SlidingPanel : Window
         ClosedAt = DateTime.UtcNow;
         closing = true;
         holder.IsHitTestVisible = false;
+        if (firstPicture != null) // nothing was to be seen yet
+        {
+            FinishHiding();
+            return;
+        }
+        KeepAsPicture(true);
         double from = slide.Y;
         Motion.Run(slide, TranslateTransform.YProperty, from, SlideDistance, Motion.Normal, Motion.Leave, FinishHiding);
     }
@@ -161,7 +254,11 @@ abstract class SlidingPanel : Window
     void FinishHiding()
     {
         if (!closing) return;
+        if (firstPicture != null) StopWaiting();
         closing = false;
+        still.Stop();
         Hide();
+        KeepAsPicture(false);
+        opening.TrySetResult(false);
     }
 }

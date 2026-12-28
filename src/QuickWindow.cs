@@ -124,7 +124,7 @@ sealed class QuickWindow : SlidingPanel
         this.settings = settings;
         focus = new FocusTimer(notices);
         focus.Ended += () => FocusEnded?.Invoke();
-        calendar = new CalendarPanels(PanelWidth, settings, notices, focus, address => Open(address), ShowError);
+        calendar = new CalendarPanels(PanelWidth, settings, notices, focus, address => Open(address), ShowError, () => Opened);
         holder.Children.Add(calendar);
         frame.SizeChanged += (s, e) => GiveRoom();
         KeyDown += (s, e) =>
@@ -802,6 +802,7 @@ sealed class QuickWindow : SlidingPanel
         catch (Exception) { } // each tile keeps what it showed
         readingTiles = false;
         Settle(pendingTiles, started, tile => StateOf(tile).On ? 1 : 0);
+        await Opened;
         if (!IsVisible || closing) return;
         FollowTheme();
         ShowTiles();

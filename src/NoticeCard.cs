@@ -48,6 +48,9 @@ sealed class NoticeCard : PanelCard
         ShowCard();
     }
 
+    /// <summary>Ends when the panel has slid in. A new card waits for that, as making it would hold up the slide.</summary>
+    public Func<Task> Opened { get; set; } = () => Task.CompletedTask;
+
     public void Start()
     {
         isOpen = true;
@@ -87,6 +90,7 @@ sealed class NoticeCard : PanelCard
                 list = null;
                 failure = UiLanguage.Text("读取通知失败：", "Couldn't read the notifications: ") + e.GetBaseException().Message;
             }
+            if (isOpen) await Opened();
             if (isOpen) ShowCard();
         }
         while (readAgain && isOpen);
