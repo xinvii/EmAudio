@@ -36,8 +36,10 @@ static class Program
             using (var brightness = new WindowsBrightness(Settings.DefaultPath + ".checking-monitors"))
             {
                 NetworkIcon network = null;
-                using (var tray = new Tray(new WindowsAudio(), brightness, settings, app.Shutdown, () => network?.ShowOrHide(), new WindowsMedia()))
-                using (network = new NetworkIcon(new WindowsQuickSettings(settings), settings, new WindowsNotices(), app.Shutdown, tray.ShowAbout)) app.Run();
+                IconTakeOver takeOver = null;
+                using (var tray = new Tray(new WindowsAudio(), brightness, settings, app.Shutdown, () => network?.ShowOrHide(), new WindowsMedia(), () => takeOver?.Update()))
+                using (network = new NetworkIcon(new WindowsQuickSettings(settings), settings, new WindowsNotices(), app.Shutdown, tray.ShowAbout))
+                using (takeOver = new IconTakeOver(settings, tray, network)) app.Run();
             }
         }
     }
@@ -53,6 +55,7 @@ sealed class Tray : IDisposable
     readonly Forms.NotifyIcon icon;
     readonly TrayWheel wheel;
     AboutWindow about;
+    System.Windows.Controls.ContextMenu opened;
     DateTime tooltipReadAt;
     bool closing, tooltipWaits;
     Icon plainIcon; // null while the icon is live
@@ -60,23 +63,22 @@ sealed class Tray : IDisposable
     SystemSoundIcon sound; // null while the icon isn't the system's
     int iconSize;
 
-    public Tray(IAudio audio, IBrightness brightness, Settings settings, Action exit, Action showNetwork = null, IMedia media = null)
+    public Tray(IAudio audio, IBrightness brightness, Settings settings, Action exit, Action showNetwork = null, IMedia media = null, Action takeOver = null)
     {
         this.audio = audio;
         this.settings = settings;
         popup = new PopupWindow(audio, brightness, settings, media);
 
-        menu = new TrayMenu(audio, brightness, settings, DrawIcon, ShowAbout, exit, showNetwork);
+        menu = new TrayMenu(audio, brightness, settings, DrawIcon, ShowAbout, exit, showNetwork, takeOver);
         icon = new Forms.NotifyIcon { Text = "EmAudio" };
         DrawIcon();
         icon.Visible = true;
         icon.MouseDown += (s, e) => closing = popup.IsVisible || DateTime.UtcNow - popup.ClosedAt < TimeSpan.FromMilliseconds(500);
-        icon.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) Toggle(); };
+        icon.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) OnClick(); };
         icon.MouseUp += (s, e) =>
         {
             if (e.Button != Forms.MouseButtons.Right) return;
-            popup.HideAtOnce(); // hiding it later would take the focus from the menu and close it
-            menu.Open(TrayWheel.AreaOf(icon));
+            OpenMenu(TrayWheel.AreaOf(icon));
         };
         wheel = new TrayWheel(() => TrayWheel.AreaOf(icon));
         wheel.Turned += ChangeVolume;
@@ -89,12 +91,48 @@ sealed class Tray : IDisposable
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
     }
 
-    void Toggle()
+    void OnClick()
     {
         // Pressing the button on the icon already closes an open panel by taking the focus away,
         // so what the click means is decided at the press. Otherwise the panel would open again.
         if (closing) popup.HidePanel();
         else popup.ShowPanel();
+    }
+
+    /// <summary>Opens the panel, or closes an open one, for a click that didn't take the focus from it. Returns the panel if it opens.</summary>
+    public Window Toggle()
+    {
+        if (popup.IsVisible)
+        {
+            popup.HidePanel();
+            return null;
+        }
+        popup.ShowPanel();
+        return popup;
+    }
+
+    /// <summary>Hides the panel before a menu opens. Hiding it later would take the focus from the menu and close it.</summary>
+    public void HidePanel() => popup.HideAtOnce();
+
+    /// <summary>Opens the menu over the icon that was clicked.</summary>
+    public void OpenMenu(Rectangle? over)
+    {
+        HidePanel();
+        opened = menu.Open(over);
+    }
+
+    public void CloseMenu()
+    {
+        if (opened != null) opened.IsOpen = false;
+        opened = null;
+    }
+
+    /// <summary>To be called when the panel may open soon.</summary>
+    public void Expect() => popup.Expect();
+
+    public void HideIcon(bool hide)
+    {
+        if (icon.Visible == hide) icon.Visible = !hide;
     }
 
     public void ShowAbout()

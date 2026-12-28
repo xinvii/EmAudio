@@ -1,0 +1,4 @@
+bin/
+obj/
+# The results name the network and the sound device.
+*.txt

@@ -19,15 +19,19 @@ sealed class NetworkIcon : IDisposable
     readonly DispatcherTimer refresh;
     Icon picture;
     string shown;
-    bool closing, reading, readAgain, disposed;
+    bool closing, reading, readAgain, disposed, hidden;
+    System.Windows.Controls.ContextMenu opened;
+    readonly Action exit, about;
 
     public NetworkIcon(IQuickSettings quick, Settings settings, INotices notices, Action exit, Action about)
     {
         this.quick = quick;
         this.settings = settings;
+        this.exit = exit;
+        this.about = about;
         window = new QuickWindow(quick, settings, notices);
         icon = new Forms.NotifyIcon();
-        window.FocusEnded += () => icon.ShowBalloonTip(10000, UiLanguage.Text("专注结束", "Focus is over"), UiLanguage.Text("专注时间到了，休息一下吧。", "Time is up. Take a break."), Forms.ToolTipIcon.None);
+        window.FocusEnded += () => Announce(UiLanguage.Text("专注结束", "Focus is over"), UiLanguage.Text("专注时间到了，休息一下吧。", "Time is up. Take a break."));
         Show(new NetworkState());
         icon.MouseDown += (s, e) => closing = window.IsVisible || DateTime.UtcNow - window.ClosedAt < TimeSpan.FromMilliseconds(500);
         icon.MouseClick += (s, e) =>
@@ -40,8 +44,7 @@ sealed class NetworkIcon : IDisposable
         icon.MouseUp += (s, e) =>
         {
             if (e.Button != Forms.MouseButtons.Right) return;
-            window.HideAtOnce(); // hiding it later would take the focus from the menu and close it
-            NetworkMenu.Open(Open, about, exit, TrayWheel.AreaOf(icon));
+            OpenMenu(TrayWheel.AreaOf(icon));
         };
         window.Dispatcher.BeginInvoke(new Action(window.WarmUp), DispatcherPriority.ApplicationIdle);
 
@@ -57,10 +60,62 @@ sealed class NetworkIcon : IDisposable
     /// <summary>Shows the icon if the user wants it.</summary>
     public void ShowOrHide()
     {
-        icon.Visible = settings.ShowsNetwork;
+        icon.Visible = settings.ShowsNetwork && !hidden;
         refresh.IsEnabled = settings.ShowsNetwork;
         if (settings.ShowsNetwork) OnNetworkChanged(this, EventArgs.Empty);
         else window.HideAtOnce();
+    }
+
+    /// <summary>Hides the icon although the user wants it, because another one does its work.</summary>
+    public void HideIcon(bool hide)
+    {
+        if (hidden == hide) return;
+        hidden = hide;
+        icon.Visible = settings.ShowsNetwork && !hidden;
+    }
+
+    /// <summary>Opens the quick settings, or closes them, for a click that didn't take the focus from them. Returns the panel if it opens.</summary>
+    public Window Toggle()
+    {
+        if (window.IsVisible)
+        {
+            window.HidePanel();
+            return null;
+        }
+        window.ShowPanel();
+        return window;
+    }
+
+    /// <summary>Hides the panel before a menu opens. Hiding it later would take the focus from the menu and close it.</summary>
+    public void HidePanel() => window.HideAtOnce();
+
+    /// <summary>Opens the menu over the icon that was clicked.</summary>
+    public void OpenMenu(Rectangle? over)
+    {
+        HidePanel();
+        opened = NetworkMenu.Open(Open, about, exit, over);
+    }
+
+    public void CloseMenu()
+    {
+        if (opened != null) opened.IsOpen = false;
+        opened = null;
+    }
+
+    void Announce(string title, string text)
+    {
+        const int Shown = 10000;
+        bool lent = !icon.Visible; // only an icon that is there can announce something
+        if (lent) icon.Visible = true;
+        icon.ShowBalloonTip(Shown, title, text, Forms.ToolTipIcon.None);
+        if (!lent) return;
+        var after = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Shown) };
+        after.Tick += (s, e) =>
+        {
+            after.Stop();
+            if (!disposed) icon.Visible = settings.ShowsNetwork && !hidden;
+        };
+        after.Start();
     }
 
     // Always by way of the window's thread, also at the start, or what follows the reading would go on in the background.

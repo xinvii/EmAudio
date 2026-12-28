@@ -9,9 +9,9 @@ sealed class TrayMenu : StyledMenu
     readonly IAudio audio;
     readonly IBrightness brightness;
     readonly Settings settings;
-    readonly Action redrawIcon, about, exit, showNetwork;
+    readonly Action redrawIcon, about, exit, showNetwork, takeOver;
 
-    public TrayMenu(IAudio audio, IBrightness brightness, Settings settings, Action redrawIcon, Action about, Action exit, Action showNetwork = null)
+    public TrayMenu(IAudio audio, IBrightness brightness, Settings settings, Action redrawIcon, Action about, Action exit, Action showNetwork = null, Action takeOver = null)
     {
         this.audio = audio;
         this.brightness = brightness;
@@ -20,6 +20,7 @@ sealed class TrayMenu : StyledMenu
         this.about = about;
         this.exit = exit;
         this.showNetwork = showNetwork;
+        this.takeOver = takeOver;
     }
 
     /// <summary>Opens the menu over the icon, whose place is given if Windows says it. It is rebuilt every time, because devices come and go.</summary>
@@ -87,6 +88,30 @@ sealed class TrayMenu : StyledMenu
         AddIcon(UiLanguage.Text("彩色托盘图标", "Colored tray icon"), () => settings.ColouredIcon, settings.SetColouredIcon);
         AddIcon(UiLanguage.Text("动态托盘图标", "Live tray icon"), () => settings.LiveIcon, settings.SetLiveIcon);
         AddIcon(UiLanguage.Text("系统声音图标", "System sound icon"), () => settings.SystemSoundIcon, settings.SetSystemSoundIcon);
+        // The second only means something along with the first, and is greyed out without it.
+        var hide = Item(UiLanguage.Text("隐藏自身图标", "Hide own icons"));
+        void TickHide()
+        {
+            hide.IsEnabled = settings.TakesOver;
+            hide.IsChecked = settings.TakesOver && settings.HidesOwnIcons;
+        }
+        Add(Switch(UiLanguage.Text("接管系统图标", "Take over system icons"), () => settings.TakesOver, on =>
+        {
+            settings.SetTakesOver(on);
+            takeOver?.Invoke();
+            TickHide();
+        }));
+        hide.Click += (s, e) =>
+        {
+            Try(() =>
+            {
+                settings.SetHidesOwnIcons(!settings.HidesOwnIcons);
+                takeOver?.Invoke();
+            });
+            TickHide();
+        };
+        TickHide();
+        Add(hide);
         var heading = Item(UiLanguage.Text("图标动态范围", "Live icon range"));
         heading.IsEnabled = false;
         heading.Resources["MarkWidth"] = 0.0;

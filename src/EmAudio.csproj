@@ -10,7 +10,7 @@
     <ApplicationIcon>EmAudio.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyTitle>EmAudio</AssemblyTitle>
-    <Version>0.25.0</Version>
+    <Version>0.26.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
@@ -18,6 +18,9 @@
     <PackageReference Include="Microsoft.Windows.SDK.Contracts" Version="10.0.26100.1742" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
     <Reference Include="$(PkgMicrosoft_Windows_SDK_Contracts)/ref/netstandard2.0/Windows.Foundation.UniversalApiContract.winmd" Private="false" />
     <Reference Include="$(PkgMicrosoft_Windows_SDK_Contracts)/ref/netstandard2.0/Windows.Foundation.FoundationContract.winmd" Private="false" />
+    <!-- Windows' own interface for reading what is on the screen. Embedded, so that the exe stays a single file. -->
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" ExcludeAssets="all" PrivateAssets="all" GeneratePathProperty="true" />
+    <Reference Include="$(PkgInterop_UIAutomationClient)/lib/net45/Interop.UIAutomationClient.dll" EmbedInteropTypes="true" />
     <Reference Include="System.Runtime" />
     <Reference Include="System.Runtime.InteropServices.WindowsRuntime" />
     <!-- The UI is written in code, not XAML, so it also builds where the Windows Desktop SDK is missing. -->

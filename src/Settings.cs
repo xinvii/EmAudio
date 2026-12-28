@@ -35,6 +35,12 @@ sealed class Settings
     /// <summary>Whether there is a second tray icon for the network, which opens the quick settings.</summary>
     public bool ShowsNetwork { get; private set; } = true;
 
+    /// <summary>Whether clicks on Windows' own network and sound icons, and Win+A, open this program's panels.</summary>
+    public bool TakesOver { get; private set; }
+
+    /// <summary>Whether this program's own icons are hidden while it takes over Windows' own.</summary>
+    public bool HidesOwnIcons { get; private set; }
+
     /// <summary>Whether the live tray icon can only fill as far as the system volume, or else as far as the programs' own sound goes.</summary>
     public bool LiveIconFollowsVolume { get; private set; } = true;
 
@@ -108,7 +114,7 @@ sealed class Settings
             return;
         }
         // One device per line: "favourite<tab>name" or "hidden<tab>name". And "language<tab>zh" or "en",
-        // "brightness<tab>on", "icon<tab>coloured", "liveicon<tab>on", "soundicon<tab>on", "network<tab>off", "iconrange<tab>app", "activity<tab>on", "media<tab>off", "colourmode<tab>own", "owncolours<tab>dark,light", "tabs<tab>Output,Input,…",
+        // "brightness<tab>on", "icon<tab>coloured", "liveicon<tab>on", "soundicon<tab>on", "network<tab>off", "takeover<tab>on", "ownicons<tab>hidden", "iconrange<tab>app", "activity<tab>on", "media<tab>off", "colourmode<tab>own", "owncolours<tab>dark,light", "tabs<tab>Output,Input,…",
         // "tiles<tab>Wlan,Bluetooth,…", "tilesremoved<tab>Power,…", "tilesfavourite<tab>5", "tilesperrow<tab>4", "tilesfolded<tab>on", "calendar<tab>folded" and "focus<tab>30" if chosen.
         foreach (var parts in File.ReadAllLines(path).Select(line => line.Split(new[] { '\t' }, 2)).Where(p => p.Length == 2))
         {
@@ -120,6 +126,8 @@ sealed class Settings
             else if (parts[0] == "liveicon") LiveIcon = parts[1] == "on";
             else if (parts[0] == "soundicon") SystemSoundIcon = parts[1] == "on";
             else if (parts[0] == "network") ShowsNetwork = parts[1] != "off";
+            else if (parts[0] == "takeover") TakesOver = parts[1] == "on";
+            else if (parts[0] == "ownicons") HidesOwnIcons = parts[1] == "hidden";
             else if (parts[0] == "iconrange") LiveIconFollowsVolume = parts[1] != "app";
             else if (parts[0] == "activity") ShowsActivity = parts[1] == "on";
             else if (parts[0] == "media") ShowsMedia = parts[1] != "off";
@@ -187,6 +195,18 @@ sealed class Settings
     public void SetShowsNetwork(bool on)
     {
         ShowsNetwork = on;
+        Save();
+    }
+
+    public void SetTakesOver(bool on)
+    {
+        TakesOver = on;
+        Save();
+    }
+
+    public void SetHidesOwnIcons(bool on)
+    {
+        HidesOwnIcons = on;
         Save();
     }
 
@@ -276,6 +296,8 @@ sealed class Settings
         if (LiveIcon) lines = lines.Append("liveicon\ton");
         if (SystemSoundIcon) lines = lines.Append("soundicon\ton");
         if (!ShowsNetwork) lines = lines.Append("network\toff");
+        if (TakesOver) lines = lines.Append("takeover\ton");
+        if (HidesOwnIcons) lines = lines.Append("ownicons\thidden");
         if (!LiveIconFollowsVolume) lines = lines.Append("iconrange\tapp");
         if (ShowsActivity) lines = lines.Append("activity\ton");
         if (!ShowsMedia) lines = lines.Append("media\toff");
