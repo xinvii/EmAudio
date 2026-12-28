@@ -8,7 +8,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 
 /// <summary>
-/// A panel that slides out from behind the taskbar, above the icons next to the clock, and closes when it loses the focus.
+/// A panel that slides out from behind the taskbar, in the corner with the icons next to the clock, and closes when it loses the focus.
 /// The window itself is transparent and keeps its size, so that the panel can move and grow smoothly inside it.
 /// While the panel holds still, the empty part of the window above it is cut off, or it would take the clicks there.
 /// </summary>
@@ -29,6 +29,8 @@ abstract class SlidingPanel : Window
     /// <summary>The most that the window may take of the screen's height.</summary>
     protected virtual double MostHeight => 900;
     readonly TranslateTransform slide = new TranslateTransform();
+    /// <summary>The side of the screen that the panel comes from. At the top, it still comes from the bottom.</summary>
+    Edge edge = Edge.Bottom;
     PanelShadow shadow;
     /// <summary>Waits until the panel has held still for a moment.</summary>
     readonly DispatcherTimer still = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -60,9 +62,7 @@ abstract class SlidingPanel : Window
 
         frame = new Border { BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true };
         holder.Width = PanelWidth;
-        holder.HorizontalAlignment = HorizontalAlignment.Right;
         holder.VerticalAlignment = VerticalAlignment.Bottom;
-        holder.Margin = new Thickness(0, 0, Gap, Gap);
         holder.RenderTransform = slide;
         holder.Children.Add(frame);
         root.Children.Add(holder);
@@ -105,13 +105,19 @@ abstract class SlidingPanel : Window
         Resources[SlimScrollBar.ThumbKey] = theme.Track;
     }
 
-    /// <summary>Puts the window into the corner of the screen.</summary>
+    /// <summary>Puts the window into the corner of the screen with the icons next to the clock. At a taskbar on the left or right, they are at its lower end.</summary>
     protected void TakePlace()
     {
+        edge = TaskbarEdge.Find();
+        if (edge == Edge.Top) edge = Edge.Bottom;
+        bool left = edge == Edge.Left;
+        holder.HorizontalAlignment = left ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        holder.Margin = new Thickness(left ? Gap : 0, 0, left ? 0 : Gap, Gap);
+        // The window ends at the taskbar, so the panel seems to slide out from behind it.
         var area = SystemParameters.WorkArea;
         Height = Math.Min(area.Height, MostHeight);
-        Left = area.Right - Width;
-        Top = area.Bottom - Height; // ends at the taskbar, so the panel seems to slide out from behind it
+        Left = left ? area.Left : area.Right - Width;
+        Top = area.Bottom - Height;
     }
 
     /// <summary>Builds and lays out the hidden panel once, so the first click doesn't wait for WPF to load.</summary>
@@ -131,7 +137,7 @@ abstract class SlidingPanel : Window
             bool waits = firstPicture != null;
             closing = false;
             holder.IsHitTestVisible = true;
-            if (!waits) SlideIn(slide.Y);
+            if (!waits) SlideIn(SlideNow);
             Activate();
             if (!waits) OnShown();
             return;
@@ -143,6 +149,7 @@ abstract class SlidingPanel : Window
         // The first picture takes the longest, and the slide would jump if it started before. So the panel is first drawn
         // in its place, too faint to be seen, but not wholly transparent, as WPF would leave that out.
         // The window stays off the screen meanwhile, as Windows would show its last picture from before.
+        slide.BeginAnimation(TranslateTransform.XProperty, null);
         slide.BeginAnimation(TranslateTransform.YProperty, null);
         holder.BeginAnimation(OpacityProperty, null);
         holder.Opacity = 0.01;
@@ -190,7 +197,7 @@ abstract class SlidingPanel : Window
     void SlideIn(double from)
     {
         KeepAsPicture(true);
-        Motion.Run(slide, TranslateTransform.YProperty, from, 0, Motion.Slow, Motion.Settle, () =>
+        Motion.Run(slide, SlideDirection, from, 0, Motion.Slow, Motion.Settle, () =>
         {
             if (closing) return;
             KeepAsPicture(false);
@@ -205,8 +212,12 @@ abstract class SlidingPanel : Window
     void KeepAsPicture(bool keep) =>
         holder.CacheMode = keep ? new BitmapCache(VisualTreeHelper.GetDpi(this).PixelsPerDip) { SnapsToDevicePixels = true } : null;
 
-    /// <summary>How far down the panel has to move to be out of sight.</summary>
-    double SlideDistance => holder.ActualHeight + Above + Gap;
+    bool Sideways => edge == Edge.Left || edge == Edge.Right;
+    DependencyProperty SlideDirection => Sideways ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+    double SlideNow => Sideways ? slide.X : slide.Y;
+
+    /// <summary>How far the panel has to move to be out of sight: down, or to the side of the taskbar, which is negative on the left.</summary>
+    double SlideDistance => !Sideways ? holder.ActualHeight + Above + Gap : (PanelWidth + Gap + ShadowSpace) * (edge == Edge.Left ? -1 : 1);
 
     /// <summary>Gives the panel the whole window to move and grow in, until it holds still again.</summary>
     void MakeRoom()
@@ -240,8 +251,7 @@ abstract class SlidingPanel : Window
             return;
         }
         KeepAsPicture(true);
-        double from = slide.Y;
-        Motion.Run(slide, TranslateTransform.YProperty, from, SlideDistance, Motion.Normal, Motion.Leave, FinishHiding);
+        Motion.Run(slide, SlideDirection, SlideNow, SlideDistance, Motion.Normal, Motion.Leave, FinishHiding);
     }
 
     /// <summary>Hides the panel without waiting for it to slide away.</summary>

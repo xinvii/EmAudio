@@ -21,7 +21,7 @@ static class Program
         {
             if (!first)
             {
-                MessageBox.Show(UiLanguage.Text("EmAudio 已经在运行，请在任务栏右侧找它的图标。", "EmAudio is already running. Look for its icon at the right end of the taskbar."), "EmAudio");
+                MessageBox.Show(UiLanguage.Text("EmAudio 已经在运行，请在任务栏上的时钟旁边找它的图标。", "EmAudio is already running. Look for its icon next to the clock on the taskbar."), "EmAudio");
                 return;
             }
             Settings.RefreshLoginEntry();

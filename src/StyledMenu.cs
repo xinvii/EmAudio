@@ -28,7 +28,7 @@ abstract class StyledMenu
         CloseOnOutsideClick(menu);
     }
 
-    /// <summary>Has the menu open in the middle above the icon, or as near to that as the screen's sides allow. Where the taskbar is at the top, it opens below.</summary>
+    /// <summary>Has the menu open in the middle above the icon, or as near to that as the screen's sides allow. Where the taskbar is at the top, it opens below, and beside the icon where the taskbar is at the left or right.</summary>
     static void PlaceOver(ContextMenu menu, System.Drawing.Rectangle icon)
     {
         const double Away = 12; // from the taskbar and the screen's sides, as the panels
@@ -39,10 +39,21 @@ abstract class StyledMenu
         var everything = new Size(double.PositiveInfinity, double.PositiveInfinity);
         menu.Measure(everything);
         double width = menu.DesiredSize.Width - 2 * Shadow, height = menu.DesiredSize.Height - 2 * Shadow;
-        double x = (icon.Left + icon.Right) / 2.0 / scale - width / 2;
+        double x, y;
+        var edge = TaskbarEdge.Find();
+        if (edge == Edge.Left || edge == Edge.Right)
+        {
+            x = edge == Edge.Left ? Math.Max(icon.Right / scale, left) + Away : Math.Min(icon.Left / scale, right) - Away - width;
+            y = (icon.Top + icon.Bottom) / 2.0 / scale - height / 2;
+            y = Math.Max(top + Away, Math.Min(y, bottom - Away - height));
+        }
+        else
+        {
+            x = (icon.Left + icon.Right) / 2.0 / scale - width / 2;
+            bool above = icon.Top + icon.Bottom > screen.Bounds.Top + screen.Bounds.Bottom;
+            y = above ? Math.Min(icon.Top / scale, bottom) - Away - height : Math.Max(icon.Bottom / scale, top) + Away;
+        }
         x = Math.Max(left + Away, Math.Min(x, right - Away - width));
-        bool above = icon.Top + icon.Bottom > screen.Bounds.Top + screen.Bounds.Bottom;
-        double y = above ? Math.Min(icon.Top / scale, bottom) - Away - height : Math.Max(icon.Bottom / scale, top) + Away;
 
         // WPF keeps a menu off the taskbar and on the screen along with its shadow, and turns it to the other side of its point where
         // it has no room. So the shadow ends there, on the right and below a pixel before, as rounding could make the menu larger.
